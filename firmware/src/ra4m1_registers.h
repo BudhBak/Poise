@@ -12,9 +12,19 @@
 //   GPT3: 20 kHz triangle PWM on GTIOC3A (P111), started in the same GTSTR write as GPT0, so every
 //         pacer overflow is a PWM trough (centre of the off-time). GTIOC3B (P112) captures contact edges.
 //   POEG group A: software/latched output disable of GTIOC3A (forced LOW).  WDT: reset if the ISR stops.
+//
+// SG_AXES = 2 (CoreXY planar, docs/Planar2D.md) changes only the channel map:
+//   GPT1 (P105/P104) belt-A encoder, GPT6 (P411/P410, 16-bit, extended in software) belt-B encoder; both
+//   latched by the SAME ELC_GPT_A pacer event, so the two belt positions are sampled on one PCLKD edge.
+//   GPT3 drives PWMA on GTIOC3A (P111) AND PWMB on GTIOC3B (P112) from one triangle counter (GTCCRC -> GTCCRA,
+//   GTCCRE -> GTCCRB buffers), so both bridges switch symmetrically about the same trough; POEG group A
+//   disables both outputs at once. Contact capture moves to GPT5 GTIOC5A (P101 = A4), falling edge.
 #include <Arduino.h>
 #include <OPAMP.h>
 #include "config.h"
+#if SG_AXES == 2
+#include "encoder_ext.h"
+#endif
 
 namespace RA4M1_Hw {
 
@@ -38,7 +48,9 @@ static const uint32_t GTIOR_NF = (1UL << R_GPT0_GTIOR_NFAEN_Pos) | (3UL << R_GPT
                                  (1UL << R_GPT0_GTIOR_NFBEN_Pos) | (3UL << R_GPT0_GTIOR_NFCSB_Pos);
 
 // ELC event inputs of a GPT channel: ELC_GPT_A..H map to source-select bits 16..23
-// (FSP gpt_source_t GPT_SOURCE_GPT_A = 1 << 16; R7FA4M1AB.h names bit 16 of GTICASR "ASELCA").
+// (FSP gpt_source_t GPT_SOURCE_GPT_A = 1 << 16; R7FA4M1AB.h of core 1.6.0 names bit 16 of GTICASR
+// "ASELC": R_GPT0_GTICASR_ASELC_Pos = 16).
+static_assert(R_GPT0_GTICASR_ASELC_Pos == 16UL, "GTICASR bit 16 = ELC_GPT_A capture source");
 static const uint32_t GPT_SRC_ELC_GPT_A = (1UL << 16);
 
 inline void initHardwareQuadratureEncoder() {
@@ -177,6 +189,7 @@ inline uint32_t pacerCount() { return R_GPT0->GTCNT; }
 // GTCCRA = 0 or = GTPR gives a single match per period and would invert the toggle phase.
 // ---------------------------------------------------------------------------------------------
 static const uint32_t GTCR_TRIANGLE_1 = (4UL << R_GPT0_GTCR_MD_Pos);          // MD = 100b, transfer at trough
+#if SG_AXES == 1
 static const uint32_t GTIOR_PWM = 0x03UL                                      // GTIOA
                                 | (1UL << R_GPT0_GTIOR_OAE_Pos)               // GTIOC3A output enable
                                 | (2UL << R_GPT0_GTIOR_OADF_Pos)              // output-disable level: LOW
@@ -185,6 +198,18 @@ static const uint32_t GTIOR_PWM = 0x03UL                                      //
 static const uint32_t GTICBSR_CONTACT = (1UL << R_GPT0_GTICBSR_BSCBFAL_Pos) | // GTIOC3B falling edge,
                                         (1UL << R_GPT0_GTICBSR_BSCBFAH_Pos);  // either GTIOC3A level
 static const uint32_t GTBER_CCRA_SINGLE = (1UL << R_GPT0_GTBER_CCRA_Pos);
+#else
+// Planar: GTIOB = 0x03 means for GTIOC3B / GTCCRB what GTIOA = 0x03 means for GTIOC3A / GTCCRA.
+static const uint32_t GTIOR_PWM = 0x03UL                                      // GTIOA
+                                | (1UL << R_GPT0_GTIOR_OAE_Pos)               // GTIOC3A (PWMA) output enable
+                                | (2UL << R_GPT0_GTIOR_OADF_Pos)              // output-disable level: LOW
+                                | (0x03UL << R_GPT0_GTIOR_GTIOB_Pos)          // GTIOB
+                                | (1UL << R_GPT0_GTIOR_OBE_Pos)               // GTIOC3B (PWMB) output enable
+                                | (2UL << R_GPT0_GTIOR_OBDF_Pos);             // output-disable level: LOW
+static_assert(GTIOR_PWM == 0x05030503UL, "GPT3 GTIOR, planar: GTIOA = GTIOB = 0x03, OAE/OBE, OADF/OBDF = LOW");
+static const uint32_t GTBER_CCRA_SINGLE = (1UL << R_GPT0_GTBER_CCRA_Pos) |    // GTCCRC -> GTCCRA
+                                          (1UL << R_GPT0_GTBER_CCRB_Pos);     // GTCCRE -> GTCCRB
+#endif
 static const uint32_t PWM_OFF_CCRA = HW_PWM_GTPR + 1UL;                       // never matches -> LOW
 static const uint32_t GTST_TCFB = (1UL << R_GPT0_GTST_TCFB_Pos);
 
@@ -196,30 +221,43 @@ inline void initPwmAndContact() {
     R_GPT3->GTUDDTYC = 1;
     R_GPT3->GTPR   = HW_PWM_GTPR;
     R_GPT3->GTCNT  = 0;
-    R_GPT3->GTBER  = GTBER_CCRA_SINGLE;           // GTCCRC -> GTCCRA at each trough
+    R_GPT3->GTBER  = GTBER_CCRA_SINGLE;           // GTCCRC -> GTCCRA (planar: + GTCCRE -> GTCCRB) at each trough
     R_GPT3->GTCCR[0] = PWM_OFF_CCRA;              // GTCCRA
     R_GPT3->GTCCR[2] = PWM_OFF_CCRA;              // GTCCRC (buffer)
+#if SG_AXES == 1
     R_GPT3->GTICBSR = GTICBSR_CONTACT;
+#else
+    R_GPT3->GTCCR[1] = PWM_OFF_CCRA;              // GTCCRB
+    R_GPT3->GTCCR[4] = PWM_OFF_CCRA;              // GTCCRE (buffer of GTCCRB)
+    R_GPT3->GTICBSR = 0;
+#endif
     R_GPT3->GTINTAD = 0;                          // GRP = 0: POEG group A; no GPT interrupts
     R_GPT3->GTIOR  = GTIOR_PWM;
     R_GPT3->GTST   = 0;
     R_IOPORT_PinCfg(&g_ioport_ctrl, BSP_IO_PORT_01_PIN_11,
                     (uint32_t)(IOPORT_CFG_PERIPHERAL_PIN | IOPORT_PERIPHERAL_GPT1));   // GTIOC3A
+#if SG_AXES == 1
     R_IOPORT_PinCfg(&g_ioport_ctrl, BSP_IO_PORT_01_PIN_12,
                     (uint32_t)(IOPORT_CFG_PERIPHERAL_PIN | IOPORT_PERIPHERAL_GPT1 |
                                IOPORT_CFG_PULLUP_ENABLE));                             // GTIOC3B + pull-up
+#else
+    R_IOPORT_PinCfg(&g_ioport_ctrl, BSP_IO_PORT_01_PIN_12,
+                    (uint32_t)(IOPORT_CFG_PERIPHERAL_PIN | IOPORT_PERIPHERAL_GPT1));   // GTIOC3B = PWMB
+#endif
 }
 
-// |duty| in [0, 1] -> buffered compare value. Takes effect at the next PWM trough.
-inline void setPwmDuty(float duty_abs) {
-    uint32_t on = (uint32_t)(duty_abs * (float)HW_PWM_GTPR + 0.5f);
-    uint32_t ccra;
-    if (on < (uint32_t)HW_PWM_MIN_COUNTS)                 ccra = PWM_OFF_CCRA;
-    else if (on > HW_PWM_GTPR - HW_PWM_MIN_COUNTS)        ccra = HW_PWM_MIN_COUNTS;   // 99.8 % max
-    else                                                  ccra = HW_PWM_GTPR - on;
-    R_GPT3->GTCCR[2] = ccra;
+// |duty| in [0, 1] -> compare value (on-counts = GTPR - value, see above).
+inline uint32_t dutyToCompare(float duty_abs) {
+    const uint32_t on = (uint32_t)(duty_abs * (float)HW_PWM_GTPR + 0.5f);
+    if (on < (uint32_t)HW_PWM_MIN_COUNTS)          return PWM_OFF_CCRA;
+    if (on > HW_PWM_GTPR - HW_PWM_MIN_COUNTS)      return HW_PWM_MIN_COUNTS;          // 99.8 % max
+    return HW_PWM_GTPR - on;
 }
 
+// Buffered: takes effect at the next PWM trough.
+inline void setPwmDuty(float duty_abs) { R_GPT3->GTCCR[2] = dutyToCompare(duty_abs); }         // GTCCRC -> A
+
+#if SG_AXES == 1
 // True if at least one falling edge reached GTIOC3B since the previous call.
 inline bool takeContactEdge() {
     if (R_GPT3->GTST & GTST_TCFB) {
@@ -228,6 +266,9 @@ inline bool takeContactEdge() {
     }
     return false;
 }
+#else
+inline void setPwmDutyB(float duty_abs) { R_GPT3->GTCCR[4] = dutyToCompare(duty_abs); }        // GTCCRE -> B
+#endif
 
 // Start GPT0 and GPT3 in one write: both counters start on the same PCLKD edge.
 inline void startPacerAndPwm() {
@@ -261,6 +302,95 @@ inline void initPoeg() {
 
 inline void poegTrip()       { R_GPT_POEG0->POEGG = POEGG_SSF; }
 inline bool poegTripped()    { return (R_GPT3->GTST & (1UL << R_GPT0_GTST_ODF_Pos)) != 0; }
+
+#if SG_AXES == 2
+// ---------------------------------------------------------------------------------------------
+// Planar only: belt-B encoder (GPT6, 16-bit), contact capture (GPT5), bridge B direction pins.
+// ---------------------------------------------------------------------------------------------
+// GPT6 counts 16 bits. The control ISR (its only user after setup) extends it by accumulating the signed
+// 16-bit difference of successive readings. Valid while |belt speed| < 32767 counts per 2 ms (273 m/s at
+// COUNTS_PER_METER); the engine faults at VEL_FAULT long before that.
+static Enc16Extender enc2;                        // encoder_ext.h: same code as the native stress test
+
+inline void initBeltBEncoder() {
+    FspTimer::set_timer_is_used(GPT_TIMER, HW_ENC2_GPT_CH);
+    R_BSP_MODULE_START(FSP_IP_GPT, 6);            // MSTPCRD.MSTPD6 = 0 (shared by GPT162..GPT167)
+    R_IOPORT_PinCfg(&g_ioport_ctrl, BSP_IO_PORT_04_PIN_11,
+                    (uint32_t)(IOPORT_CFG_PERIPHERAL_PIN | IOPORT_PERIPHERAL_GPT1));   // GTIOC6A
+    R_IOPORT_PinCfg(&g_ioport_ctrl, BSP_IO_PORT_04_PIN_10,
+                    (uint32_t)(IOPORT_CFG_PERIPHERAL_PIN | IOPORT_PERIPHERAL_GPT1));   // GTIOC6B
+    R_GPT6->GTSTP   = (1UL << 6);
+    R_GPT6->GTCR    = 0;
+    R_GPT6->GTUPSR  = GTUPSR_4X;                  // same 4x decoding as belt A
+    R_GPT6->GTDNSR  = GTDNSR_4X;
+    R_GPT6->GTIOR   = GTIOR_NF;
+    R_GPT6->GTICASR = GPT_SRC_ELC_GPT_A;          // latched by the same pacer event as GPT1
+    R_GPT6->GTPR    = 0xFFFFUL;
+    R_GPT6->GTCNT   = 0;
+    enc2.reset(0);
+    R_GPT6->GTSTR   = (1UL << 6);
+}
+
+inline int32_t extendBeltB(uint16_t raw) { return enc2.update(raw); }
+inline int32_t readLatchedEncoderB() { return extendBeltB((uint16_t)R_GPT6->GTCCR[0]); }
+inline int32_t readHardwareEncoderB() { return extendBeltB((uint16_t)R_GPT6->GTCNT); }
+
+inline void resetHardwareEncoderB() {
+    R_GPT6->GTSTP = (1UL << 6);
+    R_GPT6->GTCNT = 0;
+    enc2.reset(0);
+    R_GPT6->GTSTR = (1UL << 6);
+}
+
+// GPT5: free-running counter; GTIOC5A (P101 = A4, pull-up, 4 us filter) falling edge -> capture A -> TCFA.
+static const uint32_t GTIOR_CONTACT2 = (1UL << R_GPT0_GTIOR_NFAEN_Pos) | (3UL << R_GPT0_GTIOR_NFCSA_Pos);
+static const uint32_t GTICASR_CONTACT2 = (1UL << R_GPT0_GTICASR_ASCAFBL_Pos) |    // GTIOC5A falling edge,
+                                         (1UL << R_GPT0_GTICASR_ASCAFBH_Pos);     // either GTIOC5B level
+static const uint32_t GTST_TCFA = (1UL << R_GPT0_GTST_TCFA_Pos);
+
+inline void initContactCapture() {
+    FspTimer::set_timer_is_used(GPT_TIMER, HW_CONTACT_GPT_CH);
+    R_BSP_MODULE_START(FSP_IP_GPT, 5);
+    R_GPT5->GTSTP    = (1UL << 5);
+    R_GPT5->GTCR     = 0;
+    R_GPT5->GTUDDTYC = 1;
+    R_GPT5->GTPR     = 0xFFFFUL;
+    R_GPT5->GTCNT    = 0;
+    R_GPT5->GTIOR    = GTIOR_CONTACT2;            // OAE = OBE = 0: both pins are inputs
+    R_GPT5->GTICASR  = GTICASR_CONTACT2;
+    R_GPT5->GTINTAD  = 0;
+    R_GPT5->GTST     = 0;
+    R_IOPORT_PinCfg(&g_ioport_ctrl, BSP_IO_PORT_01_PIN_01,
+                    (uint32_t)(IOPORT_CFG_PERIPHERAL_PIN | IOPORT_PERIPHERAL_GPT1 |
+                               IOPORT_CFG_PULLUP_ENABLE));                             // GTIOC5A + pull-up
+    R_GPT5->GTSTR    = (1UL << 5);
+}
+
+inline bool takeContactEdge() {
+    if (R_GPT5->GTST & GTST_TCFA) {
+        R_GPT5->GTST = ~GTST_TCFA;                // flags clear on write 0, writes of 1 are ignored
+        return true;
+    }
+    return false;
+}
+
+// Bridge B: BIN1 = P303, BIN2 = P103. Different ports, so the pin being released is cleared first;
+// IN1 = IN2 = H would only short-brake the TB6612FNG channel, never shoot through.
+static const uint32_t PORT3_BIN1 = (1UL << 3), PORT1_BIN2 = (1UL << 3);
+
+inline void bridgeDirectionB(int dir) {           // +1: BIN1 H / BIN2 L, -1: L / H, 0: L / L (stop)
+    if (dir > 0) {
+        R_PORT1->PCNTR3 = (PORT1_BIN2 << 16);
+        R_PORT3->PCNTR3 = PORT3_BIN1;
+    } else if (dir < 0) {
+        R_PORT3->PCNTR3 = (PORT3_BIN1 << 16);
+        R_PORT1->PCNTR3 = PORT1_BIN2;
+    } else {
+        R_PORT3->PCNTR3 = (PORT3_BIN1 << 16);
+        R_PORT1->PCNTR3 = (PORT1_BIN2 << 16);
+    }
+}
+#endif
 
 // ---------------------------------------------------------------------------------------------
 // WDT, register-start mode (OFS0 in the core = 0xFFFFFFFF). WDTCR is writable once after reset.
@@ -305,8 +435,23 @@ inline bool runRegisterSelfTest(Print& out) {
     ok &= checkLine(out, "P105.PFS=GTIOC1A", pfs(1, 5), (pfs(1, 5) & pfs_mask) == pfs_gpt);
     ok &= checkLine(out, "P104.PFS=GTIOC1B", pfs(1, 4), (pfs(1, 4) & pfs_mask) == pfs_gpt);
     ok &= checkLine(out, "P111.PFS=GTIOC3A", pfs(1, 11), (pfs(1, 11) & pfs_mask) == pfs_gpt);
+#if SG_AXES == 1
     ok &= checkLine(out, "P112.PFS=GTIOC3B+PCR", pfs(1, 12),
                     (pfs(1, 12) & pfs_mask) == pfs_gpt && (pfs(1, 12) & (1UL << R_PFS_PORT_PIN_PmnPFS_PCR_Pos)));
+#else
+    ok &= checkLine(out, "P112.PFS=GTIOC3B(PWMB)", pfs(1, 12), (pfs(1, 12) & pfs_mask) == pfs_gpt);
+    ok &= checkLine(out, "P411.PFS=GTIOC6A", pfs(4, 11), (pfs(4, 11) & pfs_mask) == pfs_gpt);
+    ok &= checkLine(out, "P410.PFS=GTIOC6B", pfs(4, 10), (pfs(4, 10) & pfs_mask) == pfs_gpt);
+    ok &= checkLine(out, "P101.PFS=GTIOC5A+PCR", pfs(1, 1),
+                    (pfs(1, 1) & pfs_mask) == pfs_gpt && (pfs(1, 1) & (1UL << R_PFS_PORT_PIN_PmnPFS_PCR_Pos)));
+    ok &= checkLine(out, "GPT6.GTUPSR=0x6900", R_GPT6->GTUPSR, R_GPT6->GTUPSR == GTUPSR_4X);
+    ok &= checkLine(out, "GPT6.GTDNSR=0x9600", R_GPT6->GTDNSR, R_GPT6->GTDNSR == GTDNSR_4X);
+    ok &= checkLine(out, "GPT6.GTICASR=ELC_GPT_A", R_GPT6->GTICASR, R_GPT6->GTICASR == GPT_SRC_ELC_GPT_A);
+    ok &= checkLine(out, "GPT5.GTICASR=GTIOC5A_fall", R_GPT5->GTICASR, R_GPT5->GTICASR == GTICASR_CONTACT2);
+    ok &= checkLine(out, "GPT3.GTBER=CCRA|CCRB", R_GPT3->GTBER,
+                    (R_GPT3->GTBER & ((3UL << R_GPT0_GTBER_CCRA_Pos) | (3UL << R_GPT0_GTBER_CCRB_Pos))) ==
+                        GTBER_CCRA_SINGLE);
+#endif
     ok &= checkLine(out, "P002.PFS.ASEL(AN002)", pfs(0, 2), (pfs(0, 2) & (1UL << R_PFS_PORT_PIN_PmnPFS_ASEL_Pos)) != 0);
 
     ok &= checkLine(out, "GPT1.GTUPSR=0x6900", R_GPT1->GTUPSR, R_GPT1->GTUPSR == GTUPSR_4X);

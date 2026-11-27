@@ -4,17 +4,22 @@ Targets (written to firmware/sim/build/):
   * bench : test_bench executable (multi-rate SIL benchmark)
   * lib   : libhaptic shared library (.dll / .dylib / .so) for ctypes (desktop bench, verification)
   * lab   : innovation_lab executable (v3 R&D candidates, telemetry/scripts/analyze_innovations.py)
+  * planar: planar_bench executable (CoreXY 2-D SIL benchmark + verification data, docs/Planar2D.md)
+
+Every target is compiled with all warnings enabled (MSVC /W4, GCC/Clang -Wall -Wextra) and the build FAILS if
+the compiler emits any warning, so a passing pipeline is a zero-warning build.
 
 Toolchain discovery order:
   Windows : MSVC (located with vswhere, environment from vcvars64.bat) -> g++ (MinGW/MSYS2) -> clang++
   macOS   : clang++ -> g++
   Linux   : g++ -> clang++
 
-Usage:  python native_build.py [--force] [bench|lib|lab|all]
+Usage:  python native_build.py [--force] [bench|lib|lab|planar|all]
 """
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -26,8 +31,12 @@ SRC_DIR = REPO_ROOT / "firmware" / "src"
 BUILD_DIR = SIM_DIR / "build"
 
 DEPENDENCIES = [SRC_DIR / "admittance.h", SRC_DIR / "config.h", SIM_DIR / "plant.h", SIM_DIR / "operator_model.h",
-                SIM_DIR / "innovation_engine.h"]
-SOURCES = {"bench": SIM_DIR / "test_bench.cpp", "lib": SIM_DIR / "hil_bridge.cpp", "lab": SIM_DIR / "innovation_lab.cpp"}
+                SIM_DIR / "innovation_engine.h", SRC_DIR / "planar.h", SIM_DIR / "plant2d.h", SIM_DIR / "operator2d.h",
+                SRC_DIR / "encoder_ext.h"]
+SOURCES = {"bench": SIM_DIR / "test_bench.cpp", "lib": SIM_DIR / "hil_bridge.cpp", "lab": SIM_DIR / "innovation_lab.cpp",
+           "planar": SIM_DIR / "planar_bench.cpp", "stress": SIM_DIR / "planar_stress.cpp"}
+STEMS = {"bench": "test_bench", "lab": "innovation_lab", "planar": "planar_bench", "stress": "planar_stress"}
+WARNING_RE = re.compile(r"\bwarning\b", re.IGNORECASE)
 
 
 def lib_filename() -> str:
@@ -41,7 +50,7 @@ def lib_filename() -> str:
 def output_path(target: str) -> Path:
     if target == "lib":
         return BUILD_DIR / lib_filename()
-    stem = "innovation_lab" if target == "lab" else "test_bench"
+    stem = STEMS[target]
     return BUILD_DIR / (stem + ".exe" if sys.platform.startswith("win") else stem)
 
 
@@ -113,7 +122,7 @@ def build(target: str, force: bool = False, verbose: bool = True) -> Path:
         obj_dir.mkdir(exist_ok=True)
         link = "/LD" if target == "lib" else ""
         obj_file = obj_dir / (src.stem + ".obj")
-        cl = f'cl /nologo /O2 /EHsc /std:c++17 /W3 {link} "{src}" /Fe:"{out}" /Fo:"{obj_file}"'
+        cl = f'cl /nologo /O2 /EHsc /std:c++17 /W4 {link} "{src}" /Fe:"{out}" /Fo:"{obj_file}"'
         env = dict(os.environ)
         installer = Path(env.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Microsoft Visual Studio" / "Installer"
         system32 = Path(env.get("SystemRoot", r"C:\Windows")) / "System32"
@@ -134,6 +143,11 @@ def build(target: str, force: bool = False, verbose: bool = True) -> Path:
     if proc.returncode != 0 or not out.exists():
         sys.stderr.write(proc.stdout + proc.stderr)
         raise RuntimeError(f"build of {target} failed with exit code {proc.returncode} ({kind})")
+    warnings = [l for l in (proc.stdout + proc.stderr).splitlines() if WARNING_RE.search(l)]
+    if warnings:
+        sys.stderr.write("\n".join(warnings) + "\n")
+        out.unlink(missing_ok=True)                  # never leave a binary from a warning build behind
+        raise RuntimeError(f"build of {target} produced {len(warnings)} compiler warning(s) ({kind}); zero are allowed")
     if verbose:
         print(f"[native_build] built {target} with {kind}: {out}")
     return out
@@ -146,7 +160,7 @@ def main(argv: list[str]) -> int:
     force = "--force" in argv
     targets = [a for a in argv if not a.startswith("--")] or ["all"]
     if targets == ["all"]:
-        targets = ["bench", "lib", "lab"]
+        targets = ["bench", "lib", "lab", "planar", "stress"]
     for t in targets:
         p = build(t, force=force)
         print(p)

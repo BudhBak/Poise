@@ -1,0 +1,624 @@
+{
+  "checks": [
+    {
+      "check": "P1 direction LPF == butter(2, 4 Hz, fs 500)",
+      "pass": true,
+      "detail": "max relative coefficient error 3.56e-10"
+    },
+    {
+      "check": "P2 PLANAR_DIR_RATE_ALPHA == 1 - exp(-2 pi 1.5 Hz T)",
+      "pass": true,
+      "detail": "0.018672 vs 0.018673"
+    },
+    {
+      "check": "P2 PLANAR_DIR_LEAD_S == low-frequency group delay of the direction LPF",
+      "pass": true,
+      "detail": "0.0563 s vs sqrt(2)/(2 pi 4 Hz) = 0.0563 s"
+    },
+    {
+      "check": "P3 every eigenvalue in [0, PLANAR_B_MAX], beta in {0, beta_max}, with per-motor back-EMF compensation",
+      "pass": true,
+      "detail": "x-y electrical damping 2 Kt^2/R = 28.51, b_phys = 29.51 N*s/m; worst b_req 28.51 at lambda = 0.0, beta = 0; margin 1.00 N*s/m"
+    },
+    {
+      "check": "P3 PC fallback (feed-forward dropped while beta > 0) is passive",
+      "pass": true,
+      "detail": "b_req = 10.00 < b_phys = 29.51 N*s/m"
+    },
+    {
+      "check": "P4 nominal_T: true motor work <= 0, no PC activity, no fault",
+      "pass": true,
+      "detail": "work -0.4893 J, pc_ticks 0, fault 0, max speed 0.122 m/s"
+    },
+    {
+      "check": "P4 nominal_F_bmax: true motor work <= 0, no PC activity, no fault",
+      "pass": true,
+      "detail": "work -0.3855 J, pc_ticks 0, fault 0, max speed 0.114 m/s"
+    },
+    {
+      "check": "P4 nominal_I_bmax: true motor work <= 0, no PC activity, no fault",
+      "pass": true,
+      "detail": "work -0.6545 J, pc_ticks 0, fault 0, max speed 0.036 m/s"
+    },
+    {
+      "check": "P4 nominal_C: true motor work <= 0, no PC activity, no fault",
+      "pass": true,
+      "detail": "work -0.7637 J, pc_ticks 0, fault 0, max speed 0.096 m/s"
+    },
+    {
+      "check": "P4 nominal_X: true motor work <= 0, no PC activity, no fault",
+      "pass": true,
+      "detail": "work -0.5394 J, pc_ticks 0, fault 0, max speed 0.124 m/s"
+    },
+    {
+      "check": "P5 active F without PC generates energy and the observer measures it",
+      "pass": true,
+      "detail": "true work +0.3160 J, observer min -0.3148 J"
+    },
+    {
+      "check": "P5 active F with PC: generated energy bounded (< 0.02 J), no fault",
+      "pass": true,
+      "detail": "true work +0.0077 J, observer min -0.0020 J, pc_ticks 4989"
+    },
+    {
+      "check": "P5 active I without PC generates energy and the observer measures it",
+      "pass": true,
+      "detail": "true work +0.3055 J, observer min -0.3044 J"
+    },
+    {
+      "check": "P5 active I with PC: generated energy bounded (< 0.02 J), no fault",
+      "pass": true,
+      "detail": "true work +0.0045 J, observer min -0.0013 J, pc_ticks 3749"
+    },
+    {
+      "check": "P6 turning circle_3mm_3Hz_no_pc: true motor work <= 0",
+      "pass": true,
+      "detail": "work -0.3936 J, observer min +0.0000 J, pc_ticks 0"
+    },
+    {
+      "check": "P6 turning figure8_no_pc: true motor work <= 0",
+      "pass": true,
+      "detail": "work -0.7798 J, observer min +0.0000 J, pc_ticks 0"
+    },
+    {
+      "check": "P6 turning zigzag_tremor_no_pc: true motor work <= 0",
+      "pass": true,
+      "detail": "work -0.3748 J, observer min +0.0000 J, pc_ticks 0"
+    },
+    {
+      "check": "P6 turning circle_3mm_3Hz_pc: true motor work <= 0",
+      "pass": true,
+      "detail": "work -0.3936 J, observer min +0.0000 J, pc_ticks 0"
+    },
+    {
+      "check": "P7 F along-path damping == b_perp - w (b_perp - b_par) at every heading (+-15 %)",
+      "pass": true,
+      "detail": "measured 2.02..2.02, design 2.00 N*s/m"
+    },
+    {
+      "check": "P7 F cross-path damping == b_perp at every heading, including the tremor band (+-15 %)",
+      "pass": true,
+      "detail": "measured 26.06..26.06, design 24.00 N*s/m"
+    },
+    {
+      "check": "P7 F damping spread over headings < 2 %",
+      "pass": true,
+      "detail": "spread 0.028 %"
+    },
+    {
+      "check": "P7 control: X cross-path damping depends on heading (test can detect anisotropy)",
+      "pass": true,
+      "detail": "X across 1.48..24.02 N*s/m"
+    },
+    {
+      "check": "P8 quantisation-only glides stay below TREMOR_RMS_FLOOR",
+      "pass": true,
+      "detail": "worst 0.0924 < floor 0.25 m/s^2"
+    },
+    {
+      "check": "P9 current limit preserves x-y force direction",
+      "pass": true,
+      "detail": "2741 saturated ticks, worst direction error 7.82e-08 rad"
+    },
+    {
+      "check": "P10 lead compensation halves the direction error on a 40 mm circle at 0.09 m/s",
+      "pass": true,
+      "detail": "0.0025 rad with lead vs 0.1292 rad without"
+    },
+    {
+      "check": "P11 planar.h includes only firmware headers / libc",
+      "pass": true,
+      "detail": "includes ['stdint.h', 'math.h', 'config.h', 'admittance.h']"
+    },
+    {
+      "check": "P11 planar.h code (comments stripped) names no simulation-only quantity",
+      "pass": true,
+      "detail": "none of 15 banned tokens"
+    },
+    {
+      "check": "P12 frozen files unchanged since the pre-registration",
+      "pass": true,
+      "detail": "8 hashes match"
+    },
+    {
+      "check": "P13 60 sweeps (6 start offsets incl. 0/1/32767/32768/65534/65535, +-0.1..150 m/s, 3 Hz reversals) exact",
+      "pass": true,
+      "detail": "worst error 0 counts over 47692 wrap crossings; peak 29358 counts/tick (limit 32767; VEL_FAULT = 60 counts/tick)"
+    },
+    {
+      "check": "P13 aliasing limit: +32767 counts in one update exact, +32768 aliases to -32768 (documented bound)",
+      "pass": true,
+      "detail": "+32767 -> 32767, +32768 -> -32768"
+    },
+    {
+      "check": "P13 PlanarEngine fed wrapped+extended belt-B counts == fed true counts (bit-identical)",
+      "pass": true,
+      "detail": "1 wrap(s), max output difference 0"
+    },
+    {
+      "check": "P14 sweep (72 headings x 3 speeds, B = B_max): direction preserved, |i| <= i_max",
+      "pass": true,
+      "detail": "23200 saturated ticks, worst direction error 8.3e-08 rad, max |i| 1.200000 A (i_max 1.20)"
+    },
+    {
+      "check": "P14 pure-diagonal loads drive exactly one motor (the other carries no current)",
+      "pass": true,
+      "detail": "1600/1600 saturated diagonal ticks single-motor"
+    },
+    {
+      "check": "P14 200 random states, all modes, PC on, random grip: direction preserved, |i| <= i_max",
+      "pass": true,
+      "detail": "940 saturated ticks, worst 9.8e-08 rad"
+    },
+    {
+      "check": "P15 F cross-path damping within 15 % of b_perp at 5, 6, 8, 10, 12, 15, 18, 20, 22, 25 Hz",
+      "pass": true,
+      "detail": "22.65..26.13 N*s/m (design 24)"
+    },
+    {
+      "check": "P15 tremor estimate rises monotonically over 5-25 Hz and tracks the band acceleration (0.6-1.05x)",
+      "pass": true,
+      "detail": "estimate/ideal 0.69..0.90"
+    },
+    {
+      "check": "P15 mode T grip steps 2 -> 8 -> 2 -> 8 N: b_perp in range, slew limits respected, responds both ways",
+      "pass": true,
+      "detail": "b_perp 12.78..30.09 (range 12..36); max rise 179.3 <= 240, max fall 54.99 <= 55 N*s/m/s; end of phases 12.8, 29.9, 12.8, 29.2"
+    },
+    {
+      "check": "P15 closed loop, 4-tone tremor (5/11/19/25 Hz) + grip square wave, mode F: passive",
+      "pass": true,
+      "detail": "work -0.583 J, PC activations 0, max speed 0.200 m/s"
+    },
+    {
+      "check": "P15 closed loop, 4-tone tremor (5/11/19/25 Hz) + grip square wave, mode T: passive",
+      "pass": true,
+      "detail": "work -1.141 J, PC activations 0, max speed 0.211 m/s"
+    },
+    {
+      "check": "P15 closed loop, 4-tone tremor (5/11/19/25 Hz) + grip square wave, mode I: passive",
+      "pass": true,
+      "detail": "work -1.286 J, PC activations 0, max speed 0.124 m/s"
+    },
+    {
+      "check": "P15 closed loop, 4-tone tremor (5/11/19/25 Hz) + grip square wave, mode C: passive",
+      "pass": true,
+      "detail": "work -1.163 J, PC activations 0, max speed 0.176 m/s"
+    },
+    {
+      "check": "P16 30 mm square corners, mode A: passive, no fault, overshoot < half-side (15 mm)",
+      "pass": true,
+      "detail": "overshoot 8.7, 10.0, 8.6, 8.2 mm, work +0.000 J"
+    },
+    {
+      "check": "P16 30 mm square corners, mode I: passive, no fault, overshoot < half-side (15 mm)",
+      "pass": true,
+      "detail": "overshoot 3.5, 4.2, 3.3, 3.9 mm, work -0.174 J"
+    },
+    {
+      "check": "P16 30 mm square corners, mode F: passive, no fault, overshoot < half-side (15 mm)",
+      "pass": true,
+      "detail": "overshoot 9.6, 7.0, 4.1, 6.2 mm, work -0.056 J"
+    },
+    {
+      "check": "P16 30 mm square corners, mode T: passive, no fault, overshoot < half-side (15 mm)",
+      "pass": true,
+      "detail": "overshoot 9.3, 8.3, 5.4, 6.3 mm, work -0.049 J"
+    },
+    {
+      "check": "P16 30 mm square corners, mode C: passive, no fault, overshoot < half-side (15 mm)",
+      "pass": true,
+      "detail": "overshoot 7.2, 8.0, 6.1, 6.5 mm, work -0.083 J"
+    },
+    {
+      "check": "P16 30 mm square corners, mode X: passive, no fault, overshoot < half-side (15 mm)",
+      "pass": true,
+      "detail": "overshoot 9.0, 0.9, 7.4, 0.9 mm, work -0.138 J"
+    },
+    {
+      "check": "P16 wall press, mode A: passive, no chatter, penetration <= coasting",
+      "pass": true,
+      "detail": "penetration 0.368 mm (coast 0.368), contacts 3 (last 1 s: 0), work +0.0000 J"
+    },
+    {
+      "check": "P16 wall press, mode I: passive, no chatter, penetration <= coasting",
+      "pass": true,
+      "detail": "penetration 0.288 mm (coast 0.368), contacts 2 (last 1 s: 0), work -0.0009 J"
+    },
+    {
+      "check": "P16 wall press, mode F: passive, no chatter, penetration <= coasting",
+      "pass": true,
+      "detail": "penetration 0.258 mm (coast 0.368), contacts 2 (last 1 s: 0), work -0.0010 J"
+    },
+    {
+      "check": "P16 wall press, mode T: passive, no chatter, penetration <= coasting",
+      "pass": true,
+      "detail": "penetration 0.303 mm (coast 0.368), contacts 3 (last 1 s: 0), work -0.0008 J"
+    },
+    {
+      "check": "P16 wall slam, mode A: passive, no chatter, penetration <= coasting",
+      "pass": true,
+      "detail": "penetration 1.576 mm (coast 1.576), contacts 1 (last 1 s: 0), work +0.0000 J"
+    },
+    {
+      "check": "P16 wall slam, mode I: passive, no chatter, penetration <= coasting",
+      "pass": true,
+      "detail": "penetration 1.432 mm (coast 1.576), contacts 1 (last 1 s: 0), work -0.0085 J"
+    },
+    {
+      "check": "P16 wall slam, mode F: passive, no chatter, penetration <= coasting",
+      "pass": true,
+      "detail": "penetration 1.401 mm (coast 1.576), contacts 1 (last 1 s: 0), work -0.0095 J"
+    },
+    {
+      "check": "P16 wall slam, mode T: passive, no chatter, penetration <= coasting",
+      "pass": true,
+      "detail": "penetration 1.457 mm (coast 1.576), contacts 1 (last 1 s: 0), work -0.0080 J"
+    }
+  ],
+  "passivity": {
+    "b_emf_xy": 28.509090909090904,
+    "b_phys_xy": 29.509090909090904,
+    "margin": 1.0000037521205876,
+    "fallback_b_req": 10.000000011241676,
+    "pass": true
+  },
+  "stress_summary": {
+    "corner_worst_overshoot_m": {
+      "A": 0.0099893576,
+      "I": 0.0041754886,
+      "F": 0.00958241238,
+      "T": 0.00929848937
+    }
+  },
+  "bench": {
+    "generator": "firmware/sim/planar_bench.cpp --verify",
+    "config": {
+      "b_par": 1.5,
+      "b_perp_fixed": 24,
+      "b_perp_min": 12,
+      "b_perp_max": 36,
+      "b_iso_fixed": 13,
+      "b_max": 36,
+      "dir_speed0": 0.015,
+      "dir_lead_s": 0.0563,
+      "tremor_floor": 0.25,
+      "counts_per_meter": 60000,
+      "motor_kt_eff": 5.6,
+      "motor_r": 2.2,
+      "b_friction_xy": 1,
+      "pc_beta_max": 10,
+      "i_max": 1.2
+    },
+    "closed_loop": {
+      "nominal_T": {
+        "mode": "T",
+        "bemf_comp": 1,
+        "pc": true,
+        "true_motor_work_j": -0.48934,
+        "observer_energy_j": 0.1,
+        "observer_min_j": 0,
+        "pc_ticks": 0,
+        "max_speed": 0.121553,
+        "fault": 0
+      },
+      "nominal_F_bmax": {
+        "mode": "F",
+        "bemf_comp": 1,
+        "pc": true,
+        "true_motor_work_j": -0.385457,
+        "observer_energy_j": 0.1,
+        "observer_min_j": 0,
+        "pc_ticks": 0,
+        "max_speed": 0.113763,
+        "fault": 0
+      },
+      "nominal_I_bmax": {
+        "mode": "I",
+        "bemf_comp": 1,
+        "pc": true,
+        "true_motor_work_j": -0.654549,
+        "observer_energy_j": 0.1,
+        "observer_min_j": 0,
+        "pc_ticks": 0,
+        "max_speed": 0.0360621,
+        "fault": 0
+      },
+      "nominal_C": {
+        "mode": "C",
+        "bemf_comp": 1,
+        "pc": true,
+        "true_motor_work_j": -0.763718,
+        "observer_energy_j": 0.1,
+        "observer_min_j": 0,
+        "pc_ticks": 0,
+        "max_speed": 0.0962269,
+        "fault": 0
+      },
+      "nominal_X": {
+        "mode": "X",
+        "bemf_comp": 1,
+        "pc": true,
+        "true_motor_work_j": -0.539448,
+        "observer_energy_j": 0.0999934,
+        "observer_min_j": 0,
+        "pc_ticks": 0,
+        "max_speed": 0.124053,
+        "fault": 0
+      },
+      "active_F_no_pc": {
+        "mode": "F",
+        "bemf_comp": 2.5,
+        "pc": false,
+        "true_motor_work_j": 0.31604,
+        "observer_energy_j": -0.314785,
+        "observer_min_j": -0.314785,
+        "pc_ticks": 0,
+        "max_speed": 0.583222,
+        "fault": 1
+      },
+      "active_F_pc": {
+        "mode": "F",
+        "bemf_comp": 2.5,
+        "pc": true,
+        "true_motor_work_j": 0.00770841,
+        "observer_energy_j": 0.000308774,
+        "observer_min_j": -0.0019761,
+        "pc_ticks": 4989,
+        "max_speed": 0.17533,
+        "fault": 0
+      },
+      "active_I_no_pc": {
+        "mode": "I",
+        "bemf_comp": 2.5,
+        "pc": false,
+        "true_motor_work_j": 0.305543,
+        "observer_energy_j": -0.304386,
+        "observer_min_j": -0.304386,
+        "pc_ticks": 0,
+        "max_speed": 0.558032,
+        "fault": 1
+      },
+      "active_I_pc": {
+        "mode": "I",
+        "bemf_comp": 2.5,
+        "pc": true,
+        "true_motor_work_j": 0.00450646,
+        "observer_energy_j": 0.000671227,
+        "observer_min_j": -0.00134801,
+        "pc_ticks": 3749,
+        "max_speed": 0.157575,
+        "fault": 0
+      }
+    },
+    "turning": {
+      "circle_3mm_3Hz_no_pc": {
+        "shape": 0,
+        "pc": false,
+        "true_motor_work_j": -0.393646,
+        "observer_min_j": 0,
+        "pc_ticks": 0
+      },
+      "figure8_no_pc": {
+        "shape": 1,
+        "pc": false,
+        "true_motor_work_j": -0.779846,
+        "observer_min_j": 0,
+        "pc_ticks": 0
+      },
+      "zigzag_tremor_no_pc": {
+        "shape": 2,
+        "pc": false,
+        "true_motor_work_j": -0.374753,
+        "observer_min_j": 0,
+        "pc_ticks": 0
+      },
+      "circle_3mm_3Hz_pc": {
+        "shape": 0,
+        "pc": true,
+        "true_motor_work_j": -0.393646,
+        "observer_min_j": 0,
+        "pc_ticks": 0
+      }
+    },
+    "heading": [
+      {
+        "mode": "F",
+        "heading_deg": 0,
+        "b_along": 2.01966,
+        "b_across": 26.0632,
+        "mean_dir_err_rad": 0.0209313
+      },
+      {
+        "mode": "F",
+        "heading_deg": 15,
+        "b_along": 2.02018,
+        "b_across": 26.0641,
+        "mean_dir_err_rad": 0.0211438
+      },
+      {
+        "mode": "F",
+        "heading_deg": 30,
+        "b_along": 2.02017,
+        "b_across": 26.0641,
+        "mean_dir_err_rad": 0.0211255
+      },
+      {
+        "mode": "F",
+        "heading_deg": 45,
+        "b_along": 2.01991,
+        "b_across": 26.0642,
+        "mean_dir_err_rad": 0.0210275
+      },
+      {
+        "mode": "F",
+        "heading_deg": 60,
+        "b_along": 2.02023,
+        "b_across": 26.0647,
+        "mean_dir_err_rad": 0.0211501
+      },
+      {
+        "mode": "F",
+        "heading_deg": 75,
+        "b_along": 2.0202,
+        "b_across": 26.0639,
+        "mean_dir_err_rad": 0.0211422
+      },
+      {
+        "mode": "F",
+        "heading_deg": 90,
+        "b_along": 2.01966,
+        "b_across": 26.063,
+        "mean_dir_err_rad": 0.0209292
+      },
+      {
+        "mode": "F",
+        "heading_deg": 105,
+        "b_along": 2.02018,
+        "b_across": 26.064,
+        "mean_dir_err_rad": 0.0211438
+      },
+      {
+        "mode": "F",
+        "heading_deg": 120,
+        "b_along": 2.02017,
+        "b_across": 26.0641,
+        "mean_dir_err_rad": 0.0211257
+      },
+      {
+        "mode": "F",
+        "heading_deg": 135,
+        "b_along": 2.01991,
+        "b_across": 26.0643,
+        "mean_dir_err_rad": 0.0210278
+      },
+      {
+        "mode": "F",
+        "heading_deg": 150,
+        "b_along": 2.02023,
+        "b_across": 26.0646,
+        "mean_dir_err_rad": 0.02115
+      },
+      {
+        "mode": "F",
+        "heading_deg": 165,
+        "b_along": 2.0202,
+        "b_across": 26.0639,
+        "mean_dir_err_rad": 0.0211422
+      },
+      {
+        "mode": "X",
+        "heading_deg": 0,
+        "b_along": 1.5,
+        "b_across": 24,
+        "mean_dir_err_rad": 0.0209313
+      },
+      {
+        "mode": "X",
+        "heading_deg": 15,
+        "b_along": 2.99762,
+        "b_across": 20.9673,
+        "mean_dir_err_rad": 0.0211438
+      },
+      {
+        "mode": "X",
+        "heading_deg": 30,
+        "b_along": 7.10839,
+        "b_across": 15.7315,
+        "mean_dir_err_rad": 0.0211255
+      },
+      {
+        "mode": "X",
+        "heading_deg": 45,
+        "b_along": 12.7308,
+        "b_across": 9.66184,
+        "mean_dir_err_rad": 0.0210275
+      },
+      {
+        "mode": "X",
+        "heading_deg": 60,
+        "b_along": 18.3583,
+        "b_across": 4.47316,
+        "mean_dir_err_rad": 0.0211501
+      },
+      {
+        "mode": "X",
+        "heading_deg": 75,
+        "b_along": 22.4832,
+        "b_across": 1.48343,
+        "mean_dir_err_rad": 0.0211422
+      },
+      {
+        "mode": "X",
+        "heading_deg": 90,
+        "b_along": 24,
+        "b_across": 1.5,
+        "mean_dir_err_rad": 0.0209292
+      },
+      {
+        "mode": "X",
+        "heading_deg": 105,
+        "b_along": 22.5024,
+        "b_across": 4.53267,
+        "mean_dir_err_rad": 0.0211438
+      },
+      {
+        "mode": "X",
+        "heading_deg": 120,
+        "b_along": 18.3916,
+        "b_across": 9.76846,
+        "mean_dir_err_rad": 0.0211257
+      },
+      {
+        "mode": "X",
+        "heading_deg": 135,
+        "b_along": 12.7692,
+        "b_across": 15.8382,
+        "mean_dir_err_rad": 0.0210278
+      },
+      {
+        "mode": "X",
+        "heading_deg": 150,
+        "b_along": 7.1417,
+        "b_across": 21.0268,
+        "mean_dir_err_rad": 0.02115
+      },
+      {
+        "mode": "X",
+        "heading_deg": 165,
+        "b_along": 3.01681,
+        "b_across": 24.0166,
+        "mean_dir_err_rad": 0.0211422
+      }
+    ],
+    "quantisation_worst_tremor_rms": 0.0924144,
+    "saturation": {
+      "saturated_ticks": 2741,
+      "worst_force_direction_error_rad": 7.82071e-08
+    },
+    "circle_dir_err_rad": {
+      "lead": 0.00249044,
+      "no_lead": 0.129165
+    }
+  }
+}

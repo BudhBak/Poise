@@ -1,0 +1,15 @@
+{
+  "frozen_utc": "2026-11-27T14:41:40Z",
+  "confirmatory_seed": 2026,
+  "operators": 20,
+  "sha256_lf_normalised": {
+    "docs/Planar2D_preregistration.md": "253799b1e0e5b0185f52aa1bcb2ebe5499fddf92ca375a70a004a659b113353f",
+    "firmware/src/planar.h": "adf20a37da6729c2b02e35c3e6a9920a6bfd3ee7b744ddc2e5feda0702aab895",
+    "firmware/src/admittance.h": "1a4ff66316c27cf9418c84a2b8c96fb5b6183eed12ff9d37b640b22253d88fd7",
+    "firmware/sim/operator2d.h": "cbf68e578a36601a5901fa3c064031d35458f0fcd8d80480aa06cb6926fbe01a",
+    "firmware/sim/plant2d.h": "bbd2f996790c810f4ea92fcb66670b65e20f06d4697480606185c610c4d7bdec",
+    "firmware/sim/planar_bench.cpp": "831ff3c7a991e6f8c91254d235ef92a0f27c97f5ff24ac7620f976568f16bf3f",
+    "telemetry/scripts/evaluate_planar.py": "7177e8212d814308ede0c3e155160157ac2c5bdddc83972277af479efcba5bc2",
+    "firmware/src/config.h#PLANAR_defines": "b2024c02c39cb1571a944487e227d3bfd330a05338ed32e7531227bba61132c1"
+  }
+}

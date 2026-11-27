@@ -20,3 +20,5 @@ firmware/sim/build/
 telemetry/data_lab/
 # WiFi credentials (firmware/src/secrets.h, firmware/esp32_bridge/secrets.h)
 secrets.h
+# planar SIL raw trials (~60 MB; regenerated bit-identically by run_pipeline.py)
+telemetry/data_sil2d/

@@ -141,19 +141,44 @@ Commands run for this revision (output summarised; logs in the build directory):
 
 | Check | Result |
 |---|---|
-| `arduino-cli compile --fqbn arduino:renesas_uno:unor4wifi --warnings all firmware/src` | exit 0, 0 warnings in project files, 63,100 B flash, 7,164 B RAM |
-| same, `--build-property "compiler.cpp.extra_flags=-DSG_TELEMETRY_SINK=3"` (USB + WiFi) | exit 0, 0 project warnings, 70,764 B flash, 9,436 B RAM |
+| `arduino-cli compile --fqbn arduino:renesas_uno:unor4wifi --warnings all firmware/src` | exit 0, 0 warnings in project files, 63,140 B flash, 7,164 B RAM (63,100 B before the planar revision; +40 B from the shared polarity-report helper) |
+| same, `--build-property "compiler.cpp.extra_flags=-DSG_TELEMETRY_SINK=3"` (USB + WiFi) | exit 0, 0 project warnings, 70,764 B flash, 9,436 B RAM (measured before the planar revision) |
+| same, `--build-property "compiler.cpp.extra_flags=-DSG_AXES=2"` (CoreXY planar, section 10) | exit 0, 0 project warnings (the 15 warning lines are all in the core: `Interrupts.cpp`, `IRQManager.cpp`, `cm_backtrace.c`, `dcd_rusb2.c`), 66,156 B flash, 7,380 B RAM |
 | `arm_cycle_budget.py --elf` | control ISR PASS, 72.9 µs bound |
+| `arm_cycle_budget.py --elf` on the `SG_AXES=2` image | planar control ISR PASS: 3,829 cycles, x2 wait states = 159.5 µs of 250 µs (8.0 % CPU); no loops, no double-precision helpers |
 | `arm_cycle_budget.py` (probe mode, unchanged) | v2 step 33.6 µs, v3 worst 205.9 µs, 0 compiler warnings |
 | `verify_control_theory.py` | 19/19 PASS |
 | `run_pipeline.py` | PIPELINE PASSED. SHA-256 of all 156 files in `telemetry/data_sil/` and `telemetry/data_hil/` is identical before and after |
 
 ## 9. Not verified (requires the board)
 
-- That `GTICASR` bit 16 latches on the ELC_GPT_A event as configured. The bit's position comes from the FSP `gpt_source_t` value, not from a named field in `R7FA4M1AB.h`.
+- That `GTICASR` bit 16 latches on the ELC_GPT_A event as configured. The bit is named in the device header: `R7FA4M1AB.h` of core 1.6.0 defines `R_GPT0_GTICASR_ASELC_Pos (16UL)` ("ASELC", line 14395), and `ra4m1_registers.h` now `static_assert`s it. (Earlier revisions of this document said the bit was unnamed; that was wrong.) What remains unverified is the behaviour on silicon, not the position.
 - The polarity of the GTIOA = 0x03 triangle output, the 0 % behaviour with `GTCCRA` = 1201, and POEG forcing the output LOW.
 - The ADC average-of-4 result scale in 14-bit mode against the v2 software average.
 - The WDT timeout, and that no core code refreshes or reconfigures the WDT.
 - That FspTimer assigns GPT4 to the LED matrix (printed at boot).
 - The ESP32-S3 link pins, the level shifter, and the bridge sketch as a whole.
 - Edge capture vs level sampling for contacts: v4 counts every falling edge on D7 (filtered at 4 µs, then gated by the unchanged 16 ms refractory window). v2 counted LOW levels seen at 2 ms sampling instants, so v4 can register short touches that v2 missed. Hardware contact counts are therefore not directly comparable with v2 SIL contact semantics until this is checked on the rig.
+
+## 10. Planar build (`SG_AXES = 2`, CoreXY). Compiled, not run on silicon
+
+Only the channel map changes; the pacer, ADC, ELC, POEG and WDT chain of sections 3-5 is unchanged.
+Every position below is taken from `R7FA4M1AB.h` / `pinmux.inc` of core 1.6.0 and is `static_assert`ed or
+read back by the boot self-test.
+
+| Resource | Use | Configuration |
+|---|---|---|
+| GPT1 (32-bit), P105/P104 = D3/D2 | belt-A encoder | as section 3 |
+| GPT6 (16-bit), P411/P410 = D11/D12 (`pinmux.inc`: `CHANNEL_6`, PWM_CHANNEL_A/B) | belt-B encoder | same `GTUPSR`/`GTDNSR`/filter as GPT1; `GTICASR` bit 16 (ELC_GPT_A): latched by the **same** pacer event as belt A; 16 bits extended in the ISR by signed differences (valid below 273 m/s) |
+| GPT3, P111 = D6 / P112 = D7 | PWMA on GTIOC3A, PWMB on GTIOC3B, one 20 kHz triangle counter | `GTIOR` = 0x05030503 (GTIOA = GTIOB = 0x03, OAE/OBE, OADF/OBDF = LOW); `GTBER` CCRA + CCRB single buffer: `GTCCRC` -> `GTCCRA`, `GTCCRE` (`GTCCR[4]`) -> `GTCCRB` at each trough; POEG group A disables both outputs |
+| GPT5, P101 = A4 (`CHANNEL_5`, PWM_CHANNEL_A) | contact capture | free-running; `GTIOR` NFAEN + NFCSA = 3 (4 µs); `GTICASR` ASCAFBL + ASCAFBH (bits 10, 11: GTIOC5A falling edge); `GTST.TCFA` polled once per tick |
+| P303 = D9, P103 = D10 | BIN1, BIN2 | `PCNTR3` set/reset; the released pin is cleared first (IN1 = IN2 = H is short brake, not shoot-through) |
+| P304 = D8 | STBY | one pin gates both TB6612FNG channels |
+
+Self-test lines added for `SG_AXES = 2`: P112/P411/P410/P101 PFS, GPT6 `GTUPSR`/`GTDNSR`/`GTICASR`, GPT5 `GTICASR`,
+GPT3 `GTBER`. The polarity test (`P`) drives motor A at 20 % for 150 ms with B coasting, then B with A coasting;
+each must advance its own belt encoder by >= 20 counts, otherwise the motor stays disarmed.
+
+Not verified for the planar build (in addition to section 9): GTIOB = 0x03 output polarity on GTIOC3B;
+`GTCCRE` -> `GTCCRB` transfer at the trough; GPT5 capture with the counter free-running; that FspTimer still
+assigns GPT4 to the LED matrix with GPT5 and GPT6 reserved; the 15-field telemetry row length on the wire.

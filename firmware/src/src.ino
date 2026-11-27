@@ -14,6 +14,11 @@
 //
 // Telemetry header (25 Hz):  t_ms,mode,grip_adc,enc_counts,vel_mps,damping_Nspm,difficulty,tremor_rms,duty,energy_mJ,contacts
 // Status (1 Hz):             #STAT,t_ms,overruns,drops,max_isr_us,pc_activations,fault,armed,max_latency_us,poeg
+//
+// SG_AXES = 2 (CoreXY planar, PlanarEngine in planar.h, docs/Planar2D.md). UNVERIFIED ON SILICON.
+//   Modes A I C X F T V (planar.h); 'P' tests motor A, then motor B (each must advance its own belt encoder).
+//   Telemetry header: t_ms,mode,grip_adc,counts_a,counts_b,vx_mps,vy_mps,b_along,b_across,difficulty,
+//                     tremor_rms,duty_a,duty_b,energy_mJ,contacts
 
 #include <Arduino.h>
 #include "Arduino_LED_Matrix.h"
@@ -22,6 +27,9 @@
 #include "ra4m1_registers.h"
 #include "admittance.h"
 #include "fabric_types.h"
+#if SG_AXES == 2
+#include "planar.h"
+#endif
 
 #if (SG_TELEMETRY_SINK & 2)
 #include <WiFiS3.h>
@@ -40,7 +48,11 @@ static WiFiUDP udp;
 static bool wifi_ok = false;
 #endif
 
+#if SG_AXES == 1
 static HapticEngine engine;
+#else
+static PlanarEngine engine;
+#endif
 static ArduinoLEDMatrix matrix;
 
 // ---------------------------------------------------------------------------------------------
@@ -56,6 +68,10 @@ static volatile uint32_t max_isr_counts = 0;      // PCLKD counts (48 per us)
 static volatile uint32_t max_latency_counts = 0;  // pacer overflow -> ISR entry
 static volatile char cmd_request = 0;             // written by loop(), consumed by the ISR
 static volatile int32_t polarity_result = 0;      // 0 = none pending, else counts moved (+1 bias)
+#if SG_AXES == 2
+static volatile int32_t polarity_result_b = 0;    // motor B phase: belt-B counts moved
+static int last_dir_b = 0;
+#endif
 static volatile bool polarity_done = false;
 
 static int32_t contacts = 0;
@@ -66,7 +82,8 @@ static int last_dir = 0;
 
 static GenericIrqCfg_t control_irq = {FSP_INVALID_VECTOR, HW_CONTROL_IRQ_PRIO, ELC_EVENT_ADC0_SCAN_END};
 
-// Polarity test state machine (runs inside the ISR): 75 ticks at 20 % duty, 75 ticks coast.
+// Polarity test state machine (runs inside the ISR): 75 ticks at 20 % duty, 75 ticks coast
+// (planar: that sequence for motor A with B coasting, then for motor B with A coasting).
 static uint16_t polarity_ticks = 0;
 static const uint16_t POLARITY_DRIVE_TICKS = 75, POLARITY_TOTAL_TICKS = 150;
 
@@ -91,6 +108,35 @@ static void coastBridge() {
     last_dir = 0;
 }
 
+#if SG_AXES == 2
+static void driveBridgeB(float duty) {
+#if MOTOR_B_POLARITY_INVERT
+    duty = -duty;
+#endif
+    const int dir = duty >= 0.0f ? 1 : -1;
+    if (dir != last_dir_b) {                      // break-before-make, as for bridge A
+        RA4M1_Hw::setPwmDutyB(0.0f);
+        RA4M1_Hw::bridgeDirectionB(0);
+        last_dir_b = dir;
+        return;
+    }
+    RA4M1_Hw::bridgeDirectionB(dir);
+    RA4M1_Hw::setPwmDutyB(fabsf(duty));
+}
+
+static void coastBridgeB() {
+    RA4M1_Hw::setPwmDutyB(0.0f);
+    RA4M1_Hw::bridgeDirectionB(0);
+    last_dir_b = 0;
+}
+
+static void resetBothEncoders() {
+    RA4M1_Hw::resetHardwareEncoder();
+    RA4M1_Hw::resetHardwareEncoderB();
+}
+#endif
+
+#if SG_AXES == 1
 static void handleRequest(char c) {
     if (c == 'A' || c == 'B' || c == 'C') {
         RA4M1_Hw::resetHardwareEncoder();
@@ -178,6 +224,119 @@ static void controlIsr() {
         max_isr_counts = t_exit - t_entry;
     }
 }
+#else  // SG_AXES == 2
+static void handleRequest(char c) {
+    if (PlanarEngine::validMode(c)) {
+        resetBothEncoders();
+        engine.setMode(c, 0, 0);
+        contacts = 0;
+        contact_refractory = 0;
+    } else if (c == 'R') {
+        resetBothEncoders();
+        engine.reset(0, 0);
+        contacts = 0;
+        contact_refractory = 0;
+    } else if (c == 'P' && selftest_ok && polarity_ticks == 0) {
+        resetBothEncoders();
+        polarity_ticks = 1;
+    }
+}
+
+// Planar polarity test: ticks 1..150 exercise motor A (belt-A counts recorded), 151..300 motor B.
+static void polarityStep(bool poeg) {
+    RA4M1_Hw::bridgeStandby(!poeg);
+    const uint16_t k = polarity_ticks;
+    if (k <= POLARITY_TOTAL_TICKS) {
+        coastBridgeB();
+        if (k <= POLARITY_DRIVE_TICKS) driveBridge(0.20f); else coastBridge();
+        if (k == POLARITY_TOTAL_TICKS) {
+            polarity_result = RA4M1_Hw::readHardwareEncoder();
+            resetBothEncoders();
+        }
+    } else {
+        coastBridge();
+        if (k <= POLARITY_TOTAL_TICKS + POLARITY_DRIVE_TICKS) driveBridgeB(0.20f); else coastBridgeB();
+    }
+    if (++polarity_ticks > 2 * POLARITY_TOTAL_TICKS) {
+        coastBridge();
+        coastBridgeB();
+        polarity_result_b = RA4M1_Hw::readHardwareEncoderB();
+        polarity_done = true;
+        polarity_ticks = 0;
+        resetBothEncoders();
+        engine.reset(0, 0);
+    }
+}
+
+static void controlIsr() {
+    const uint32_t t_entry = RA4M1_Hw::pacerCount();
+    R_BSP_IrqStatusClear(control_irq.irq);        // IELSR.IR = 0
+
+    RA4M1_Hw::kickWatchdog();
+
+    const uint16_t grip_adc = RA4M1_Hw::readGripResult();
+    int32_t counts_a = RA4M1_Hw::readLatchedEncoder();    // both latched by the same ELC_GPT_A event
+    int32_t counts_b = RA4M1_Hw::readLatchedEncoderB();
+    const bool edge = RA4M1_Hw::takeContactEdge();
+
+    const char req = cmd_request;
+    if (req) {
+        cmd_request = 0;
+        handleRequest(req);
+        counts_a = RA4M1_Hw::readHardwareEncoder();
+        counts_b = RA4M1_Hw::readHardwareEncoderB();
+    }
+
+    if (contact_refractory) contact_refractory--;
+    if (edge && contact_refractory == 0) {
+        contacts++;
+        contact_refractory = CONTACT_REFRACTORY_TICKS;
+    }
+
+    const PlanarCommand cmd = engine.step(grip_adc, counts_a, counts_b);
+    const bool poeg = RA4M1_Hw::poegTripped();
+    const bool armed = selftest_ok && polarity_ok && !poeg;
+
+    if (polarity_ticks) {
+        polarityStep(poeg);
+    } else {
+        RA4M1_Hw::bridgeStandby(armed);           // one STBY pin gates both channels
+        if (!armed || cmd.a.coast) coastBridge(); else driveBridge(cmd.a.duty);
+        if (!armed || cmd.b.coast) coastBridgeB(); else driveBridgeB(cmd.b.duty);
+    }
+
+    const uint32_t s = snap_seq;
+    snap_seq = s + 1;
+    snap.tick = isr_ticks;
+    snap.grip_adc = grip_adc;
+    snap.counts = counts_a;
+    snap.counts_b = counts_b;
+    snap.mode = engine.mode();
+    snap.vel = engine.vx();
+    snap.vel_y = engine.vy();
+    snap.damping = engine.dampingAlong();
+    snap.damping_across = engine.dampingAcross();
+    snap.difficulty = engine.difficulty();
+    snap.tremor = engine.tremorRms();
+    snap.duty = cmd.a.coast ? 0.0f : cmd.a.duty;
+    snap.duty_b = cmd.b.coast ? 0.0f : cmd.b.duty;
+    snap.energy = engine.observerEnergy();
+    snap.contacts = contacts;
+    snap.pc_activations = engine.pcActivations();
+    snap.fault = engine.fault();
+    snap_seq = s + 2;
+    isr_ticks = isr_ticks + 1;
+
+    if (t_entry > max_latency_counts) max_latency_counts = t_entry;
+    const uint32_t t_exit = RA4M1_Hw::pacerCount();
+    if (t_exit < t_entry) {
+        overruns = overruns + 1;
+        RA4M1_Hw::poegTrip();                     // latches BOTH GTIOC3A and GTIOC3B LOW (POEG group A)
+    } else if (t_exit - t_entry > max_isr_counts) {
+        max_isr_counts = t_exit - t_entry;
+    }
+}
+#endif
 
 static bool readSnapshot(Snapshot& out) {
     for (int attempt = 0; attempt < 4; ++attempt) {
@@ -246,10 +405,28 @@ static void updatePacer(float difficulty) {
     matrix.renderBitmap(frame, 8, 12);
 }
 
+static bool reportPolarity(const char* motor, int32_t moved) {
+    Serial.print(F("#POLARITY"));
+    Serial.print(motor);
+    Serial.print(F(",counts="));
+    Serial.print(moved);
+    if (moved >= 20) {
+        Serial.println(F(",PASS"));
+        return true;
+    }
+    if (moved <= -20) Serial.println(F(",INVERTED,swap_motor_leads_or_set_MOTOR_POLARITY_INVERT"));
+    else              Serial.println(F(",NO_MOTION,check_VM_STBY_wiring"));
+    return false;
+}
+
 static void handleCommands() {
     while (Serial.available() > 0) {
         const char c = (char)Serial.read();
+#if SG_AXES == 1
         if (c == 'A' || c == 'B' || c == 'C' || c == 'R') {
+#else
+        if (PlanarEngine::validMode(c) || c == 'R') {
+#endif
             cmd_request = c;
         } else if (c == 'P') {
             if (!selftest_ok) Serial.println(F("#POLARITY,SKIPPED,selftest_failed"));
@@ -260,19 +437,13 @@ static void handleCommands() {
     }
     if (polarity_done) {
         polarity_done = false;
-        const int32_t moved = polarity_result;
-        Serial.print(F("#POLARITY,counts="));
-        Serial.print(moved);
-        if (moved >= 20) {
-            polarity_ok = true;
-            Serial.println(F(",PASS"));
-        } else if (moved <= -20) {
-            polarity_ok = false;
-            Serial.println(F(",INVERTED,swap_motor_leads_or_set_MOTOR_POLARITY_INVERT"));
-        } else {
-            polarity_ok = false;
-            Serial.println(F(",NO_MOTION,check_VM_STBY_wiring"));
-        }
+#if SG_AXES == 1
+        polarity_ok = reportPolarity("", polarity_result);
+#else
+        const bool ok_a = reportPolarity("A", polarity_result);
+        const bool ok_b = reportPolarity("B", polarity_result_b);
+        polarity_ok = ok_a && ok_b;
+#endif
     }
 }
 
@@ -280,18 +451,31 @@ void setup() {
     pinMode(PIN_TB_STBY, OUTPUT);
     pinMode(PIN_TB_AIN1, OUTPUT);
     pinMode(PIN_TB_AIN2, OUTPUT);
+#if SG_AXES == 2
+    pinMode(PIN_TB_BIN1, OUTPUT);
+    pinMode(PIN_TB_BIN2, OUTPUT);
+    RA4M1_Hw::bridgeDirectionB(0);
+#endif
     RA4M1_Hw::bridgeStandby(false);               // driver disabled until armed
     RA4M1_Hw::bridgeDirection(0);
 
     Serial.begin(TELEMETRY_BAUD);
     const unsigned long t0 = millis();
     while (!Serial && millis() - t0 < 2000) {}
+#if SG_AXES == 1
     Serial.println(F("# SymbioGrip v4 hardware pipeline (UNO R4 WiFi) boot"));
+#else
+    Serial.println(F("# SymbioGrip planar CoreXY pipeline (UNO R4 WiFi) boot -- unverified on silicon"));
+#endif
 
     // Timers are reserved before matrix.begin() so FspTimer hands the matrix a free GPT (GPT4).
     RA4M1_Hw::initHardwareQuadratureEncoder();
     RA4M1_Hw::initPacer();
     RA4M1_Hw::initPwmAndContact();
+#if SG_AXES == 2
+    RA4M1_Hw::initBeltBEncoder();
+    RA4M1_Hw::initContactCapture();
+#endif
     RA4M1_Hw::initPoeg();
     matrix.begin();
 
@@ -316,14 +500,24 @@ void setup() {
     Serial.println(wifi_ok ? F("#WIFI,UDP,PASS") : F("#WIFI,UDP,FAIL_or_no_secrets"));
 #endif
 
+#if SG_AXES == 1
     engine.setMode('C', 0);
     RA4M1_Hw::resetHardwareEncoder();
+#else
+    engine.setMode('F', 0, 0);
+    resetBothEncoders();
+#endif
     if (irq_ok) {
         RA4M1_Hw::startPacerAndPwm();
         RA4M1_Hw::startWatchdog();                // only the control ISR refreshes it from now on
     }
     Serial.println(F("# Send 'P' with the carriage free to verify actuator polarity and arm the motor."));
+#if SG_AXES == 1
     Serial.println(F("t_ms,mode,grip_adc,enc_counts,vel_mps,damping_Nspm,difficulty,tremor_rms,duty,energy_mJ,contacts"));
+#else
+    Serial.println(F("t_ms,mode,grip_adc,counts_a,counts_b,vx_mps,vy_mps,b_along,b_across,difficulty,tremor_rms,"
+                     "duty_a,duty_b,energy_mJ,contacts"));
+#endif
 }
 
 void loop() {
@@ -343,11 +537,23 @@ void loop() {
         w.ch(s.mode); w.sep();
         w.u32(s.grip_adc); w.sep();
         w.i32(s.counts); w.sep();
+#if SG_AXES == 2
+        w.i32(s.counts_b); w.sep();
+#endif
         w.fixed(s.vel, 4); w.sep();
+#if SG_AXES == 2
+        w.fixed(s.vel_y, 4); w.sep();
+#endif
         w.fixed(s.damping, 2); w.sep();
+#if SG_AXES == 2
+        w.fixed(s.damping_across, 2); w.sep();
+#endif
         w.fixed(s.difficulty, 3); w.sep();
         w.fixed(s.tremor, 3); w.sep();
         w.fixed(s.duty, 3); w.sep();
+#if SG_AXES == 2
+        w.fixed(s.duty_b, 3); w.sep();
+#endif
         w.fixed(s.energy * 1000.0f, 2); w.sep();
         w.i32(s.contacts);
         w.ch('\n');

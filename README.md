@@ -2,6 +2,11 @@
 
 Poise is a hand stabiliser: you hold a carriage on a linear rail, and a DC motor makes it feel thicker or thinner, like stirring honey or water, depending on how hard you grip and how much your hand trembles. The firmware runs the Renesas RA4M1 on an Arduino UNO R4 WiFi as a fixed hardware pipeline. A timer event latches the encoder, starts the ADC and paces a 500 Hz control interrupt, and no software polling decides when anything is sampled. A seeded simulation benchmark runs the same control code against a physics model and a model of a human operator, and it shows that the adaptive damping law does **not** beat a fixed damper set to the same average level.
 
+> **Verification status: SIL only.** All 1-D and 2-D results in this repository (benchmarks, stress tests,
+> figures, statistics) come from software-in-the-loop simulation of the unmodified firmware control code
+> against a modelled plant and a modelled operator. **None of it has been tested on physical hardware**: no
+> UNO R4 WiFi, linear rail or CoreXY rig has run this code yet. Every figure carries a "SIL simulation" tag.
+>
 > **Status.** The firmware compiles for the UNO R4 WiFi but has **never run on hardware**: the author does not yet own the board or the rail. Every result below comes from simulation (SIL), which runs the unmodified firmware control code. `telemetry/data_hil/` and `telemetry/data_hw/` are empty on purpose. Nothing in this repository is hardware data.
 
 The name comes from the poise, the CGS unit of dynamic viscosity. Viscous drag is the only thing the device produces, and a steady hand is what it is for. The repository and the code keep the working name SymbioGrip.
@@ -55,6 +60,46 @@ The protocol was pre-registered and hashed before the runs (`docs/InnovationRese
 - **v2 Mode C weakness:** with a firm 8 N grip or a 6 N resting grip, Mode C is 0.9–1.0 s slower than the dose-matched fixed damper. Its grip pathway reads a high resting grip as difficulty.
 
 ![v3 Pareto planes](telemetry/results/figures/fig_pareto_v3.png)
+
+### Planar 2-D extension (CoreXY): pre-registered SIL study
+
+Full design, derivations and limits: **[docs/Planar2D.md](docs/Planar2D.md)**. Pre-registration (SHA-256
+pinned before the confirmatory seed was run): [docs/Planar2D_preregistration.md](docs/Planar2D_preregistration.md).
+
+- **Device.** CoreXY gantry with both motors grounded, so the Jacobian is constant and the electrical damping
+  (`2 K_t^2/R`) and reflected inertia are the same in every direction. One TB6612FNG drives both motors, a
+  second encoder sits on GPT6, and both belt encoders are latched by the same ELC pacer event.
+  `SG_AXES=2` compiles with 0 project warnings. The planar control ISR's static bound is 159.5 µs of the
+  250 µs budget. **Not run on silicon; no rig exists.**
+- **Law.** Damping aligned with the estimated direction of voluntary motion (4 Hz filter + rate-filtered
+  lead): nearly free along the path, 24 N·s/m across it, isotropic at rest. `B` is symmetric PSD by
+  construction; the current limit preserves the force direction; 55/55 checks in `verify_planar.py` pass
+  (P1-P12: passivity, heading invariance, quantisation, blindness, hash integrity; P13-P16: stress and
+  edge cases, below).
+- **Result (seed 2026, 20 simulated operators).** Against each operator's isotropic speed-accuracy frontier,
+  tangent damping reduces **tremor-band displacement at matched speed** (F −6.9 %, Holm p = 0.0014;
+  T −4.6 %, 19/20 operators). At equal damping dose it is 1.65 s faster with the same tremor. It does
+  **not** improve overall path accuracy (lateral SD +4.0 % vs the frontier; 0.54 vs 0.37 mm dose-matched), it
+  hits the walls more often than isotropic damping, and it gives **no benefit when holding still**. All
+  three failures were predicted in the pre-registration and are reported in full.
+- **Stress and edge cases (`firmware/sim/planar_stress.cpp`, P13-P16; not part of the pre-registered
+  protocol, which stays hash-frozen).** 16-bit GPT6 belt-B encoder extension (`firmware/src/encoder_ext.h`,
+  the code the firmware runs): exact over 47,692 wraps of 65535 <-> 0 at up to 150 m/s with reversals, and
+  the engine output is bit-identical with wrapped vs true counts; the aliasing limit (+32768 counts per
+  2 ms tick) is shown explicitly. Force saturation at B = 36: direction error <= 9.8e-8 rad over 72
+  headings x 3 speeds and 200 random states, |i| <= 1.2 A; pure-diagonal headings load one motor only.
+  Tremor sweep 5-25 Hz: F's cross-path damping 22.7-26.1 N·s/m (design 24). Mode T grip steps respect the
+  slew limits (rise 179 <= 240, fall 55.0 <= 55 N·s/m/s). Multi-tone tremor, corner and wall-press/slam
+  runs: motor work <= 0, no fault, no wall chatter, wall penetration never deeper than coasting.
+  **Negative finding:** tangent damping does not reduce corner overshoot on a stiff, lightly damped hand
+  (F 9.6 mm, coast 10.0 mm, isotropic 13 N·s/m 4.2 mm), because the old heading stays lightly damped until
+  the direction estimate turns.
+- **Figures (`plot_benchmarks.py --planar`, deterministic, every one SIL-tagged):**
+  `fig_planar1_trajectories` (corridor laps, lateral error), `fig_planar2_tremor` (displacement PSD and
+  per-operator change vs A), `fig_planar3_saturation` (direction error, force scale and currents vs heading),
+  `fig_planar4_dose_matched` (F vs isotropic at F's dose), `fig_planar5_stress` (tremor sweep, corners, walls).
+
+![Planar tremor spectrum and reduction (SIL)](telemetry/results/figures/fig_planar2_tremor.png)
 
 ---
 
@@ -131,8 +176,9 @@ ADC scan end ──NVIC priority 1──> control ISR: HapticEngine::step() (adm
 
 | Build | Exit | Flash | RAM | Warnings in project files |
 |---|---|---|---|---|
-| `arduino-cli compile -b arduino:renesas_uno:unor4wifi --warnings all firmware/src` (core `renesas_uno` 1.6.0) | 0 | **63,100 B (24 %)** | **7,164 B (21 %)** | 0 |
-| Same, with `--build-property "compiler.cpp.extra_flags=-DSG_TELEMETRY_SINK=3"` (USB + WiFi) | 0 | 70,764 B | 9,436 B | 0 |
+| `arduino-cli compile -b arduino:renesas_uno:unor4wifi --warnings all firmware/src` (core `renesas_uno` 1.6.0) | 0 | **63,140 B (24 %)** | **7,164 B (21 %)** | 0 |
+| Same, with `--build-property "compiler.cpp.extra_flags=-DSG_TELEMETRY_SINK=3"` (USB + WiFi), measured before the planar revision | 0 | 70,764 B | 9,436 B | 0 |
+| Same, with `--build-property "compiler.cpp.extra_flags=-DSG_AXES=2"` (CoreXY planar, [docs/Planar2D.md](docs/Planar2D.md)) | 0 | 66,156 B (25 %) | 7,380 B (22 %) | 0 |
 
 On Windows, put the core on a short path: GCC 7 fails with paths longer than 260 characters.
 
@@ -203,6 +249,7 @@ firmware/src/                     <- runs on the RA4M1
   ra4m1_registers.h   hardware pipeline: GPT0 500 Hz pacer -> ELC -> GPT1 encoder capture + ADC14 scan;
                       GPT3 20 kHz triangle PWM + contact edge capture; POEG; WDT; analog/register self-test
   admittance.h        HapticEngine (the control law)
+  planar.h            PlanarEngine: tangent-aligned anisotropic damping for the CoreXY build (SG_AXES=2)
   src.ino             control ISR (ADC scan end, NVIC priority 1); loop() does telemetry, commands, LED pacer
   fabric_types.h      ISR snapshot + CSV row formatter
 firmware/esp32_bridge/
@@ -215,19 +262,27 @@ firmware/sim/
   innovation_engine.h v3 candidate controllers (R&D only, not in the firmware)
   innovation_lab.cpp  v3 suites: Pareto sweep, robustness, passivity/quantisation/adversarial checks
   arm_probe.cpp       step() entry points for the static RA4M1 cycle bound
+  plant2d.h           CoreXY plant: two motors, belt kinematics, flower corridor and reach-and-hold tasks
+  operator2d.h        planar operator model (calibrated on Mode A of dev seed 1001 only)
+  planar_bench.cpp    planar SIL benchmark (CSV + manifest) and --verify raw data for verify_planar.py
+  planar_stress.cpp   planar stress / edge cases (encoder wrap, saturation, 5-25 Hz sweep, grip steps,
+                      corners, walls) -> telemetry/results/planar/stress.json
 telemetry/scripts/
   run_pipeline.py     reproduces every software result (build -> verify -> SIL -> stats -> figures)
   verify_control_theory.py   19 computed checks; exits 1 on any failure
   evaluator.py        Friedman + Wilcoxon/Holm, bootstrap CIs, steering-law metrics, auto verdicts
-  plot_benchmarks.py  figures from evaluator outputs only
+  plot_benchmarks.py  figures from evaluator outputs only; --planar draws the five 2-D figures
   hil_trackpad_bench.py      desktop human-in-the-loop bench (browser, real human, simulated device)
   serial_logger.py    hardware trial logger (for when the board exists)
   arm_cycle_budget.py static worst-case cycle bounds (step() probes; --elf for the linked ISRs)
   analyze_innovations.py     v3 statistics, frontier residuals, promotion rule -> InnovationReport.md
+  verify_planar.py    55 planar checks (P1-P12 filters, passivity, heading invariance, blindness, pre-registration
+                      hashes; P13-P16 stress and edge cases)
+  evaluate_planar.py  planar frontier residuals, Holm-corrected hypotheses -> telemetry/results/planar/
 ```
 
 - **What is committed:** the SIL datasets and `telemetry/results/`, so the figures render without a rebuild.
-- **What is git-ignored:** build outputs (`firmware/sim/build/`, `*.dll`, `*.exe`) and the v3 lab's raw trials (`telemetry/data_lab/`, about 1,400 CSV files, regenerated by `run_pipeline.py --lab`).
+- **What is git-ignored:** build outputs (`firmware/sim/build/`, `*.dll`, `*.exe`), the v3 lab's raw trials (`telemetry/data_lab/`, about 1,400 CSV files, regenerated by `run_pipeline.py --lab`) and the planar raw trials (`telemetry/data_sil2d/`, 70 MB, regenerated bit-identically by `run_pipeline.py`).
 - **Legacy data:** `telemetry/archive/legacy_v1/` keeps the v1 data for transparency. They are **invalid**, and `telemetry/archive/README.md` explains why.
 
 ---
@@ -240,6 +295,7 @@ telemetry/scripts/
 - **Contact counting changed in v4.** Contacts are now counted from hardware-captured falling edges, not 2 ms level samples, so very short touches that v2 would miss are counted. Check this on the rig before comparing hardware contact counts with simulation.
 - **The motor parameters are estimates.** K_t,eff = 5.6 N/A at the carriage and R = 2.2 Ω come from datasheets. Passivity needs electrical damping K_t²/R ≥ 9.1 N·s/m, against 14.25 designed. A motor with a weaker constant would need re-verification.
 - **The FSR model** uses a nominal scale factor (S = 1 N). A real FSR 402 varies by ±25 % and drifts, so it needs per-user calibration.
+- **The planar study is simulation only, and narrow.** Its one supported claim is lower tremor-band displacement at matched speed. Overall path accuracy and holding still are not better. The planar operator does not re-tune its gains to the assistance. Hardware-level items specific to `SG_AXES=2` are listed in section 10 of `docs/HardwareFabric.md`.
 - **The desktop bench** couples the pointer to the stylus through a spring–damper. Damping is felt as visual lag, not force, so the bench cannot stand in for the physical device.
 
 ## Planned human study

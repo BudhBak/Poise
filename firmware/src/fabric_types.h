@@ -8,9 +8,13 @@
 struct Snapshot {
     uint32_t tick;
     uint16_t grip_adc;
-    int32_t counts;
+    int32_t counts;                               // belt A (SG_AXES = 2) or the rail (SG_AXES = 1)
     char mode;
-    float vel, damping, difficulty, tremor, duty, energy;
+    float vel, damping, difficulty, tremor, duty, energy;   // planar: vel = vx, damping = along, duty = duty A
+#if SG_AXES == 2
+    int32_t counts_b;
+    float vel_y, damping_across, duty_b;
+#endif
     int32_t contacts;
     uint32_t pc_activations, fault;
 };
